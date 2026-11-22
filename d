@@ -36,4 +36,5 @@ done
 chmod +x \
     "$release_date/lin-avx2/l_l64" \
     "$release_date/lin-avx512/l_l64" \
+    "$release_date/lin-oxide/l_l64" \
     "$release_date/osx-arm64/l_m64"
