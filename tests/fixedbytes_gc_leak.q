@@ -8,23 +8,28 @@ RSSTOL:8388608                              / allowed RSS drift over ROUNDS (byt
 fails:0
 
 rss:{4096*"J"$(" " vs first read0 `:/proc/self/statm)1}
-mem:{((.Q.w[])`heap),rss[]}
+mem:{((.Q.w[])`heap),rss[],(.Q.w[])`syms`symw}
 say:{-1 x;}
 chk:{[name;ok;msg] if[not ok; fails+:1; say "FAIL ",name,": ",msg]; ok}
 
-/ one record covering every fixed-width type
-TYPES:"bxhijefcdpmn"
-WIDTHS:1 1 2 4 8 4 8 1 4 8 4 8
-NAMES:`$'TYPES
-REC:raze (0x01;0x02;0x0300;0x04000000;0x0500000000000000;0x0000c03f;0x000000000000f03f;0x41;0x01000000;0x0100000000000000;0x01000000;0x0100000000000000)
-EXPECT:(1b;0x02;3h;4i;5j;1.5e;1f;"A";2000.01.02;2000.01.01D00:00:00.000000001;2000.02m;0D00:00:00.000000001)
+/ one record covering every fixed-width type; symbols: full width, and null padded (trimmed)
+TYPES:"bxhijefcdpmnss"
+WIDTHS:1 1 2 4 8 4 8 1 4 8 4 8 4 8
+NAMES:`b`x`h`i`j`e`f`c`d`p`m`n`s`t
+REC:raze (0x01;0x02;0x0300;0x04000000;0x0500000000000000;0x0000c03f;0x000000000000f03f;0x41;0x01000000;0x0100000000000000;0x01000000;0x0100000000000000;0x41424344;0x5859000000000000)
+EXPECT:(1b;0x02;3h;4i;5j;1.5e;1f;"A";2000.01.02;2000.01.01D00:00:00.000000001;2000.02m;0D00:00:00.000000001;`ABCD;`XY)
 
 tbl:{[b] flip NAMES!(TYPES;WIDTHS) 1: b}
 tblskip:{[b] flip `b`h`j!("b h j";1 1 2 4 8) 1: b}      / spaces skip columns but still consume their bytes
 tblfile:{[f] flip NAMES!(TYPES;WIDTHS) 1: f}
+tblsym:{[b] flip `s`i!("si";8 4) 1: b}
+
+/ n distinct 8-byte null-padded symbols, each followed by an int
+symbytes:{[n] raze {`byte$(8#string[x],8#"\000"),"\001\000\000\000"} each til n}
 
 / run fn on arg n times per round, .Q.gc[] after each round; after a warm-up round
-/ (which settles allocator high-water marks) heap and RSS must not grow round over round
+/ (which settles allocator high-water marks and interns any symbols) heap, RSS and the
+/ symbol table must not grow round over round
 leak:{[name;fn;arg;n;rows]
   r:fn arg;
   chk[name;rows=count r;"rows ",string count r];
@@ -37,6 +42,7 @@ leak:{[name;fn;arg;n;rows]
   say name," rows=",string[rows]," n=",string[n]," heap/rss base=",(" " sv string b)," after=",(" " sv string m);
   chk[name;all b[0]>=hist[;0];"heap grew after .Q.gc[]: ",.Q.s1 hist[;0]];
   chk[name;(m[1]-b[1])<=RSSTOL;"rss grew by ",string m[1]-b[1]];
+  chk[name;all b[2 3]~/:hist[;2 3];"symbol table grew (syms symw): ",.Q.s1 hist[;2 3]];
  }
 
 / correctness of the conversion itself
@@ -50,6 +56,8 @@ t:0;
 b:raze 10#enlist REC; leak["small";tbl;b;20000;10]
 b:raze 10000#enlist REC; leak["medium";tbl;b;200;10000]
 b:raze 10000#enlist 16#REC; leak["skip";tblskip;b;200;10000]
+b:symbytes 10000; leak["sym";tblsym;b;200;10000]
+chk["sym values";(`$string til 10000)~(tblsym b)`s;"symbols mismatch"];
 b:raze 1000000#enlist REC; leak["large";tbl;b;3;1000000]
 
 F:hsym `$"/tmp/fixedbytes_gc_leak_",string .z.i
@@ -57,14 +65,17 @@ F 1: b;
 leak["file";tblfile;F;3;1000000]
 hdel F;
 
-/ a big conversion must hand its memory back on .Q.gc[]
-.Q.gc[]; m0:mem[];
-t:tbl b; m1:mem[];
-t:0; g:.Q.gc[]; m2:mem[];
-say "gc large: heap before=",string[m0 0]," with table=",string[m1 0]," after gc=",string[m2 0]," released=",string g;
-chk["gc large";g>0;".Q.gc[] released nothing"];
-chk["gc large";m2[0]<=m0[0];"heap not returned: ",string m2[0]-m0[0]];
-chk["gc large";(m2[1]-m0[1])<=RSSTOL;"rss not returned: ",string m2[1]-m0[1]];
+/ a big conversion must hand its memory back on .Q.gc[] (first cycle is warm-up)
+gcbig:{[b]
+  h:(4;4)#0; g:4#0;
+  i:0; do[4; .Q.gc[]; m0:mem[]; t:tbl b; m1:mem[]; t:0; g[i]:.Q.gc[]; m2:mem[]; h[i]:m0[0],m1[0],m2[0],m2[2]; i+:1];
+  say "gc large: heap before/with table/after gc/syms per cycle=",.Q.s1[h]," released=",.Q.s1 g;
+  chk["gc large";all 0<1_g;".Q.gc[] released nothing"];
+  chk["gc large";all (1_h[;2])<=h[1;0];"heap not returned: ",.Q.s1 h[;2]];
+  chk["gc large";1=count distinct 1_h[;3];"symbol table grew: ",.Q.s1 h[;3]];
+  chk["gc large";(m2[1]-m0[1])<=RSSTOL;"rss not returned: ",string m2[1]-m0[1]];
+ }
+gcbig b;
 b:0;
 
 say $[fails;"FAILED: ",string[fails]," check(s)";"PASS"];
