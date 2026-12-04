@@ -32,19 +32,24 @@ tbldflags:{[b] update fl:dflags each x from flip `i`x!("ix";4 1) 1: b}
 / n records of int id + flags byte, cycling through all 256 flag values
 flagbytes:{[n] raze {(reverse 0x0 vs `int$x),`byte$x mod 256} each til n}
 
+/ 56-byte MBO records from x random records; .Q.gc[] runs inside, while t is still referenced
+mbo:{[x]t:flip `length`rtype`publisher_id`instrument_id`ts_event`order_id`price`size`flags`channel_id`action`side`ts_recv`ts_in_delta`sequence!("xxhijjjixxccjii";1 1 2 4 8 8 8 4 1 1 1 1 8 4 4) 1:(56*x)?0x0;.Q.gc[]}
+mbotbl:{[x] flip `length`rtype`publisher_id`instrument_id`ts_event`order_id`price`size`flags`channel_id`action`side`ts_recv`ts_in_delta`sequence!("xxhijjjixxccjii";1 1 2 4 8 8 8 4 1 1 1 1 8 4 4) 1:(56*x)?0x0}
+
 / run fn on arg n times per round, .Q.gc[] after each round; after a warm-up round
 / (which settles allocator high-water marks and interns any symbols) heap and the
-/ symbol table must not grow round over round
+/ symbol table must not grow round over round; rows=0N skips the result-is-a-table checks
 leak:{[name;fn;arg;n;rows]
   r:fn arg;
-  chk[name;rows=count r;"rows ",string count r];
-  chk[name;98h=type r;"type ",string type r];
+  if[not null rows;
+    chk[name;rows=count r;"rows ",string count r];
+    chk[name;98h=type r;"type ",string type r]];
   do[n; r:fn arg]; r:0; .Q.gc[];
   b:mem[];
   hist:(ROUNDS;2)#0;
   i:0; do[ROUNDS; do[n; r:fn arg]; r:0; .Q.gc[]; hist[i]:mem[]; i+:1];
   m:last hist;
-  say name," rows=",string[rows]," n=",string[n]," heap/syms/symw base=",(" " sv string b)," after=",(" " sv string m);
+  say name," rows=",string[$[null rows;arg;rows]]," n=",string[n]," heap/syms/symw base=",(" " sv string b)," after=",(" " sv string m);
   chk[name;all b[0]>=hist[;0];"heap grew after .Q.gc[]: ",.Q.s1 hist[;0]];
   chk[name;all b[1 2]~/:hist[;1 2];"symbol table grew (syms symw): ",.Q.s1 hist[;1 2]];
  }
@@ -67,6 +72,14 @@ chk["dflags values";(dflags each `byte$til 256)~t`fl;"dflags column mismatch"];
 chk["dflags values";(`symbol$();enlist `F_MAYBE_BAD_BOOK;enlist `F_LAST;`F_MAYBE_BAD_BOOK`F_BAD_TS_RECV`F_MBP`F_SNAPSHOT`F_TOB`F_LAST)~(t`fl) 0 4 128 255;"dflags spot check: ",.Q.s1 (t`fl) 0 4 128 255];
 chk["dflags values";((`int$til 256)~t`i) and 0x00ff~(t`x) 0 255;"id/flags columns mismatch"];
 t:0;
+t:mbotbl 1000;
+chk["mbo values";(1000=count t) and "xxhijjjixxccjii"~exec t from meta t;"mbo meta ",exec t from meta t];
+t:0;
+/ mbo returns the .Q.gc[] result, not the table, so rows=0N and arg is the record count
+leak["mbo small";mbo;10;1000;0N]
+leak["mbo medium";mbo;10000;50;0N]
+leak["mbo large";mbo;1000000;3;0N]
+leak["mbo table";mbotbl;10000;50;10000]
 b:raze 1000000#enlist REC; leak["large";tbl;b;3;1000000]
 
 F:hsym `$"/tmp/fixedbytes_gc_leak_",string .z.i
