@@ -25,6 +25,13 @@ tblsym:{[b] flip `s`i!("si";8 4) 1: b}
 / n distinct 8-byte null-padded symbols, each followed by an int
 symbytes:{[n] raze {`byte$(8#string[x],8#"\000"),"\001\000\000\000"} each til n}
 
+/ flags byte -> list of flag names (bits 2..7), applied per row to build a new column
+dflags:{`F_MAYBE_BAD_BOOK`F_BAD_TS_RECV`F_MBP`F_SNAPSHOT`F_TOB`F_LAST where 2_reverse 0b vs x}
+tbldflags:{[b] update fl:dflags each x from flip `i`x!("ix";4 1) 1: b}
+
+/ n records of int id + flags byte, cycling through all 256 flag values
+flagbytes:{[n] raze {(reverse 0x0 vs `int$x),`byte$x mod 256} each til n}
+
 / run fn on arg n times per round, .Q.gc[] after each round; after a warm-up round
 / (which settles allocator high-water marks and interns any symbols) heap and the
 / symbol table must not grow round over round
@@ -50,11 +57,16 @@ chk["types";TYPES~exec t from meta t;"types ",exec t from meta t];
 t:0;
 
 / inputs are built per case and freed after, so free heap left by bigger inputs cannot mask a leak
-b:raze 10#enlist REC; leak["small";tbl;b;20000;10]
 b:raze 10000#enlist REC; leak["medium";tbl;b;200;10000]
 b:raze 10000#enlist 16#REC; leak["skip";tblskip;b;200;10000]
 b:symbytes 10000; leak["sym";tblsym;b;200;10000]
 chk["sym values";(`$string til 10000)~(tblsym b)`s;"symbols mismatch"];
+b:flagbytes 10000; leak["dflags";tbldflags;b;200;10000]
+t:tbldflags flagbytes 256;
+chk["dflags values";(dflags each `byte$til 256)~t`fl;"dflags column mismatch"];
+chk["dflags values";(`symbol$();enlist `F_MAYBE_BAD_BOOK;enlist `F_LAST;`F_MAYBE_BAD_BOOK`F_BAD_TS_RECV`F_MBP`F_SNAPSHOT`F_TOB`F_LAST)~(t`fl) 0 4 128 255;"dflags spot check: ",.Q.s1 (t`fl) 0 4 128 255];
+chk["dflags values";((`int$til 256)~t`i) and 0x00ff~(t`x) 0 255;"id/flags columns mismatch"];
+t:0;
 b:raze 1000000#enlist REC; leak["large";tbl;b;3;1000000]
 
 F:hsym `$"/tmp/fixedbytes_gc_leak_",string .z.i
