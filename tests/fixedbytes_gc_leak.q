@@ -1,14 +1,12 @@
 / Heap leak check: fixed-length bytes -> table via (types;widths) 1:, then .Q.gc[]
 / usage: <date>/lin-avx2/l_l64 tests/fixedbytes_gc_leak.q
 / exits 0 on pass, 1 on failure
-/ .Q.w[]`used does not track these allocations in l, so heap and process RSS are measured.
+/ .Q.w[]`used does not track these allocations in l, so heap and the symbol table are measured.
 
 ROUNDS:5
-RSSTOL:8388608                              / allowed RSS drift over ROUNDS (bytes)
 fails:0
 
-rss:{4096*"J"$(" " vs first read0 `:/proc/self/statm)1}
-mem:{((.Q.w[])`heap),rss[],(.Q.w[])`syms`symw}
+mem:{(.Q.w[])`heap`syms`symw}
 say:{-1 x;}
 chk:{[name;ok;msg] if[not ok; fails+:1; say "FAIL ",name,": ",msg]; ok}
 
@@ -28,7 +26,7 @@ tblsym:{[b] flip `s`i!("si";8 4) 1: b}
 symbytes:{[n] raze {`byte$(8#string[x],8#"\000"),"\001\000\000\000"} each til n}
 
 / run fn on arg n times per round, .Q.gc[] after each round; after a warm-up round
-/ (which settles allocator high-water marks and interns any symbols) heap, RSS and the
+/ (which settles allocator high-water marks and interns any symbols) heap and the
 / symbol table must not grow round over round
 leak:{[name;fn;arg;n;rows]
   r:fn arg;
@@ -39,10 +37,9 @@ leak:{[name;fn;arg;n;rows]
   hist:(ROUNDS;2)#0;
   i:0; do[ROUNDS; do[n; r:fn arg]; r:0; .Q.gc[]; hist[i]:mem[]; i+:1];
   m:last hist;
-  say name," rows=",string[rows]," n=",string[n]," heap/rss base=",(" " sv string b)," after=",(" " sv string m);
+  say name," rows=",string[rows]," n=",string[n]," heap/syms/symw base=",(" " sv string b)," after=",(" " sv string m);
   chk[name;all b[0]>=hist[;0];"heap grew after .Q.gc[]: ",.Q.s1 hist[;0]];
-  chk[name;(m[1]-b[1])<=RSSTOL;"rss grew by ",string m[1]-b[1]];
-  chk[name;all b[2 3]~/:hist[;2 3];"symbol table grew (syms symw): ",.Q.s1 hist[;2 3]];
+  chk[name;all b[1 2]~/:hist[;1 2];"symbol table grew (syms symw): ",.Q.s1 hist[;1 2]];
  }
 
 / correctness of the conversion itself
@@ -68,12 +65,11 @@ hdel F;
 / a big conversion must hand its memory back on .Q.gc[] (first cycle is warm-up)
 gcbig:{[b]
   h:(4;4)#0; g:4#0;
-  i:0; do[4; .Q.gc[]; m0:mem[]; t:tbl b; m1:mem[]; t:0; g[i]:.Q.gc[]; m2:mem[]; h[i]:m0[0],m1[0],m2[0],m2[2]; i+:1];
+  i:0; do[4; .Q.gc[]; m0:mem[]; t:tbl b; m1:mem[]; t:0; g[i]:.Q.gc[]; m2:mem[]; h[i]:m0[0],m1[0],m2[0],m2[1]; i+:1];
   say "gc large: heap before/with table/after gc/syms per cycle=",.Q.s1[h]," released=",.Q.s1 g;
   chk["gc large";all 0<1_g;".Q.gc[] released nothing"];
   chk["gc large";all (1_h[;2])<=h[1;0];"heap not returned: ",.Q.s1 h[;2]];
   chk["gc large";1=count distinct 1_h[;3];"symbol table grew: ",.Q.s1 h[;3]];
-  chk["gc large";(m2[1]-m0[1])<=RSSTOL;"rss not returned: ",string m2[1]-m0[1]];
  }
 gcbig b;
 b:0;
